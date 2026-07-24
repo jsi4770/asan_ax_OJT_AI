@@ -245,7 +245,7 @@ def fetch_results_analysis() -> dict:
     """결과 분석 화면용 실제 응시 결과 집계 — 시험 회차(exam_id) 단위로 그룹화한다.
     같은 시험지(exam_set_id)를 여러 회차가 공유할 수 있으므로 회차 단위로 묶어야 한다.
     데이터가 없으면 빈 요약을 반환한다(목업으로 채우지 않음)."""
-    from repositories import team_repo, exam_set_repo
+    from repositories import team_repo, exam_set_repo, user_repo
     _, r_repo, _ = _get_repos()
     all_results = list(r_repo.get_all_results().values())
 
@@ -260,26 +260,38 @@ def fetch_results_analysis() -> dict:
     for exam_id, group in groups.items():
         meta = exam_meta.get(exam_id, {})
         team_code = meta.get("team_code") or group[0].get("team_code", "-")
-        takers = sorted(
-            [
-                {
-                    "employee_id": r.get("employee_id", "-"),
-                    "name": r.get("name") or "-",
-                    "score": r.get("score", 0),
-                    "pass": r.get("pass", False),
-                    "date": r.get("submitted_at", "")[:10],
-                    "results": r.get("results", []),
-                }
-                for r in group
-            ],
-            key=lambda x: x["date"],
-            reverse=True,
-        )
+        takers = [
+            {
+                "employee_id": r.get("employee_id", "-"),
+                "name": r.get("name") or "-",
+                "score": r.get("score", 0),
+                "pass": r.get("pass", False),
+                "date": r.get("submitted_at", "")[:10],
+                "results": r.get("results", []),
+                "submitted": True,
+            }
+            for r in group
+        ]
         g_count = len(group)
         g_correct = sum(1 for r in group for q in r.get("results", []) if q.get("correct"))
         g_answered = sum(len(r.get("results", [])) for r in group)
         assigned_ids = set(meta.get("assigned_users", []))
         submitted_ids = {t["employee_id"] for t in takers if t["employee_id"] and t["employee_id"] != "-"}
+        # 배정만 되고 아직 제출하지 않은 응시자도 "응시자 목록"에서 누락되지 않도록 자리표시자로
+        # 채워 넣는다 — 점수(0점 등)로 집계·박스플롯에 섞이면 실제 통계가 왜곡되므로
+        # submitted=False로만 표시하고 프론트에서 통계 계산 시 이 값을 제외해야 한다.
+        for employee_id in sorted(assigned_ids - submitted_ids):
+            user = user_repo.find_user(employee_id)
+            takers.append({
+                "employee_id": employee_id,
+                "name": (user or {}).get("name") or "-",
+                "score": None,
+                "pass": False,
+                "date": "",
+                "results": [],
+                "submitted": False,
+            })
+        takers.sort(key=lambda x: x["date"], reverse=True)
         absent_count = len(assigned_ids - submitted_ids)
         exams.append({
             "exam_id": exam_id,
