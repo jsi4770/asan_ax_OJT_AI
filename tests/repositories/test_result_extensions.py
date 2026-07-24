@@ -135,6 +135,42 @@ class SheetsResultExtensionTests(unittest.TestCase):
         self.values.update.assert_not_called()
         self.values.append.assert_not_called()
 
+    def test_new_result_reserves_row_via_append_then_writes_full_row(self):
+        # 새 result_id는 A열 append()로 행 번호를 먼저 원자적으로 확보한 뒤(동시 제출 경쟁
+        # 상태 방지), 그 행 번호에 update()로 전체 데이터를 채워야 한다.
+        self.values.get.return_value.execute.return_value = self.table([])
+        self.values.append.return_value.execute.return_value = {
+            "updates": {"updatedRange": "results!A5:A5"}
+        }
+
+        new_result = result(result_id="result-9")
+        self.repo.append_result(new_result)
+
+        self.values.append.assert_called_once()
+        append_kwargs = self.values.append.call_args.kwargs
+        self.assertEqual(append_kwargs["range"], "results!A:A")
+        self.assertEqual(append_kwargs["body"], {"values": [["result-9"]]})
+
+        self.values.update.assert_called_once()
+        update_kwargs = self.values.update.call_args.kwargs
+        self.assertEqual(update_kwargs["range"], "results!A5:Z5")
+        self.assertEqual(
+            update_kwargs["body"]["values"][0],
+            self.repo._dict_to_row(new_result),
+        )
+
+    def test_new_result_row_number_parses_single_cell_updated_range(self):
+        # Sheets API가 콜론 없는 단일 셀 형태("A5")로 updatedRange를 돌려주는 경우도 있다.
+        self.values.get.return_value.execute.return_value = self.table([])
+        self.values.append.return_value.execute.return_value = {
+            "updates": {"updatedRange": "results!A12"}
+        }
+
+        self.repo.append_result(result(result_id="result-10"))
+
+        update_kwargs = self.values.update.call_args.kwargs
+        self.assertEqual(update_kwargs["range"], "results!A12:Z12")
+
 
 class LocalResultExtensionTests(unittest.TestCase):
     def setUp(self):

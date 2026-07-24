@@ -680,13 +680,25 @@ class SheetsResultRepository(ResultRepository):
                 body={"values": [incoming_row]},
             ).execute()
             return
-        # .append()의 자동 테이블 인식은 A:Z 범위에 헤더보다 적은 컬럼만 채워진 행이
-        # 섞여 있으면 엉뚱한 열(예: Y열)부터 삽입하는 경우가 있어, 다음 빈 행 번호를
-        # 직접 계산해 update()로 명시적 위치에 쓴다.
-        next_row = len(existing_rows) + 2
+        # 동시 제출 시 행 번호를 직접 계산해 update()로 쓰면(과거 방식) 두 요청이 같은
+        # "다음 빈 행"을 계산해 서로 덮어쓰거나 빈 행이 남는 경쟁 상태가 생긴다(2026-07-24
+        # 그룹 응시 중 results 시트에 빈 행이 여러 개 생기고 한 응시자의 결과가 유실된 사고로
+        # 확인됨). result_id가 항상 채워지는 A열만으로 append()를 호출해 Sheets가 동시
+        # 요청에도 겹치지 않게 원자적으로 배정하는 행 번호를 먼저 확보한 뒤, 그 행에 전체
+        # 데이터를 update()로 채운다 — A열만 대상으로 하므로 과거 겪었던 "짧은 행 때문에
+        # 엉뚱한 열부터 삽입되는" 문제도 재발하지 않는다(A:Z 전체를 range로 넘길 때만
+        # 발생하던 문제였음).
+        reserved = self._values().append(
+            spreadsheetId=self._spreadsheet_id,
+            range=f"{RESULTS_TAB}!A:A",
+            valueInputOption="RAW",
+            body={"values": [[result_id]]},
+        ).execute()
+        updated_range = reserved["updates"]["updatedRange"].split("!")[1]
+        row_number = int("".join(ch for ch in updated_range.split(":")[0] if ch.isdigit()))
         self._values().update(
             spreadsheetId=self._spreadsheet_id,
-            range=f"{RESULTS_TAB}!A{next_row}:Z{next_row}",
+            range=f"{RESULTS_TAB}!A{row_number}:Z{row_number}",
             valueInputOption="RAW",
             body={"values": [incoming_row]},
         ).execute()
