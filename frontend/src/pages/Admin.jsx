@@ -2052,14 +2052,19 @@ function computeQuestionBreakdown(takers) {
 }
 
 function rankTakers(takers) {
-  const sorted = [...takers].sort((a, b) => b.score - a.score)
+  // 배정만 되고 아직 제출하지 않은 응시자(submitted===false)는 점수가 없어 순위 매김
+  // 대상이 아니다 — 목록 맨 뒤에 rank:null로 붙여 "미응시"로 표시되게 한다.
+  const submitted = takers.filter(t => t.submitted !== false)
+  const absent = takers.filter(t => t.submitted === false)
+  const sorted = [...submitted].sort((a, b) => b.score - a.score)
   let rank = 0
   let prevScore = null
-  return sorted.map((t, i) => {
+  const ranked = sorted.map((t, i) => {
     if (t.score !== prevScore) rank = i + 1
     prevScore = t.score
     return { ...t, rank }
   })
+  return [...ranked, ...absent.map(t => ({ ...t, rank: null }))]
 }
 
 function categoryBreakdown(results) {
@@ -2106,7 +2111,9 @@ function xmlEscape(v) {
 }
 
 function takerExportRows(rankedTakers) {
-  return rankedTakers.map(t => [t.rank, t.name, t.employee_id || '-', t.score, t.pass ? '합격' : '재교육', t.date])
+  return rankedTakers.map(t => t.submitted === false
+    ? [t.rank ?? '-', t.name, t.employee_id || '-', '-', '미응시', '-']
+    : [t.rank, t.name, t.employee_id || '-', t.score, t.pass ? '합격' : '재교육', t.date])
 }
 
 const EXPORT_HEADERS = ['등수', '이름', '사번', '점수', '결과', '응시일']
@@ -2162,8 +2169,9 @@ function exportTakersPdf(exam, rankedTakers, toast) {
   const rowsHtml = takerExportRows(rankedTakers).map(r => `
     <tr>${r.map(v => `<td>${xmlEscape(v)}</td>`).join('')}</tr>`).join('')
 
-  const scoreStats = computeBoxStats(rankedTakers.map(t => t.score))
-  const breakdown = computeQuestionBreakdown(rankedTakers)
+  const submittedTakers = rankedTakers.filter(t => t.submitted !== false)
+  const scoreStats = computeBoxStats(submittedTakers.map(t => t.score))
+  const breakdown = computeQuestionBreakdown(submittedTakers)
   const passPct = exam.taker_count ? Math.round(exam.pass_count / exam.taker_count * 100) : 0
 
   const statCardsHtml = `
@@ -2258,7 +2266,7 @@ function buildAnswerSheetHtml(exam, rankedTakers, qIds) {
         <td class="name" rowspan="3">${xmlEscape(t.name)}</td>
         <td class="label">정답</td>
         ${answerCells}
-        <td class="score" rowspan="3">${t.score}점</td>
+        <td class="score" rowspan="3">${t.submitted === false ? '미응시' : `${t.score}점`}</td>
       </tr>
       <tr>
         <td class="label">응답</td>
@@ -2500,8 +2508,11 @@ function Results({ filters, onFiltersChange }) {
   const filteredExams = data.exams.filter(e => teamFilter.length === 0 || teamFilter.includes(e.team_code))
 
   const rankedTakers = selectedExam ? rankTakers(selectedExam.takers) : []
-  const scoreStats = selectedExam ? computeBoxStats(selectedExam.takers.map(t => t.score)) : null
-  const breakdown = selectedExam ? computeQuestionBreakdown(selectedExam.takers) : null
+  // 점수 통계·박스플롯은 실제 제출한 응시자만 대상으로 한다 — 미응시자를 0점으로 섞으면
+  // 평균·중앙값·분포가 왜곡된다.
+  const submittedTakers = selectedExam ? selectedExam.takers.filter(t => t.submitted !== false) : []
+  const scoreStats = selectedExam ? computeBoxStats(submittedTakers.map(t => t.score)) : null
+  const breakdown = selectedExam ? computeQuestionBreakdown(submittedTakers) : null
   const categoryKeys = breakdown ? breakdown.byCategory.map(v => v.key) : []
   const qIds = (() => {
     const seen = new Set()
@@ -2578,7 +2589,7 @@ function Results({ filters, onFiltersChange }) {
               <div style={{ width:1, background:'var(--border)', flexShrink:0 }} />
               <div style={{ flex:1, minWidth:0, alignSelf:'flex-start' }}>
                 <div style={{ fontSize:12.5, fontWeight:700, color:'var(--text-muted)', marginBottom:8 }}>점수 분포</div>
-                <ScoreBoxPlot takers={selectedExam.takers} stats={scoreStats} passScore={selectedExam.pass_score} />
+                <ScoreBoxPlot takers={submittedTakers} stats={scoreStats} passScore={selectedExam.pass_score} />
               </div>
             </div>
           </Card>
@@ -2598,14 +2609,27 @@ function Results({ filters, onFiltersChange }) {
             <DataTable headers={['등수','이름','점수','결과','응시일', ...categoryKeys]}>
               {rankedTakers.map((t, i) => (
                 <tr key={i}>
-                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.rank}</td>
+                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.submitted === false ? '-' : t.rank}</td>
                   <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:500 }}>{t.name}</td>
-                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{t.score}점</td>
-                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><Badge type={t.pass ? 'success' : 'danger'}>{t.pass ? '합격' : '재교육'}</Badge></td>
-                  <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.date}</td>
-                  {categoryKeys.map(cat => (
-                    <td key={cat} style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{categoryCountFor(t.results, cat)}</td>
-                  ))}
+                  {t.submitted === false ? (
+                    <>
+                      <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)' }}>-</td>
+                      <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><Badge type="gray">미응시</Badge></td>
+                      <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)' }}>-</td>
+                      {categoryKeys.map(cat => (
+                        <td key={cat} style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)' }}>-</td>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{t.score}점</td>
+                      <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><Badge type={t.pass ? 'success' : 'danger'}>{t.pass ? '합격' : '재교육'}</Badge></td>
+                      <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.date}</td>
+                      {categoryKeys.map(cat => (
+                        <td key={cat} style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{categoryCountFor(t.results, cat)}</td>
+                      ))}
+                    </>
+                  )}
                 </tr>
               ))}
             </DataTable>
@@ -2694,7 +2718,9 @@ function Results({ filters, onFiltersChange }) {
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:500 }}>{e.name}</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}>{e.team_name}</td>
                 <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{e.exam_datetime ? e.exam_datetime.slice(0,10) : '-'}</td>
-                <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.taker_count}명</td>
+                <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>
+                  {e.taker_count}명{e.absent_count > 0 && <span style={{ color:'var(--text-muted)' }}> (미응시 {e.absent_count}명)</span>}
+                </td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{e.avg_score}점</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.accuracy_pct}%</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.pass_count}명</td>
