@@ -2718,7 +2718,9 @@ function Results({ filters, onFiltersChange }) {
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:500 }}>{e.name}</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}>{e.team_name}</td>
                 <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{e.exam_datetime ? e.exam_datetime.slice(0,10) : '-'}</td>
-                <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.taker_count}명</td>
+                <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>
+                  {e.taker_count}명{e.absent_count > 0 && <span style={{ color:'var(--text-muted)' }}> (미응시 {e.absent_count}명)</span>}
+                </td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{e.avg_score}점</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.accuracy_pct}%</td>
                 <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{e.pass_count}명</td>
