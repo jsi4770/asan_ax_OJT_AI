@@ -278,6 +278,9 @@ def fetch_results_analysis() -> dict:
         g_count = len(group)
         g_correct = sum(1 for r in group for q in r.get("results", []) if q.get("correct"))
         g_answered = sum(len(r.get("results", [])) for r in group)
+        assigned_ids = set(meta.get("assigned_users", []))
+        submitted_ids = {t["employee_id"] for t in takers if t["employee_id"] and t["employee_id"] != "-"}
+        absent_count = len(assigned_ids - submitted_ids)
         exams.append({
             "exam_id": exam_id,
             "exam_set_id": meta.get("exam_set_id", exam_id),
@@ -287,6 +290,7 @@ def fetch_results_analysis() -> dict:
             "exam_datetime": meta.get("exam_datetime") or meta.get("created_at", ""),
             "pass_score": meta.get("pass_score", 70),
             "taker_count": g_count,
+            "absent_count": absent_count,
             "avg_score": round(sum(r.get("score", 0) for r in group) / g_count, 1),
             "pass_count": sum(1 for r in group if r.get("pass")),
             "accuracy_pct": round(g_correct / g_answered * 100, 1) if g_answered else 0,

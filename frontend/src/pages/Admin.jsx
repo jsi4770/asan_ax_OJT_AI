@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Fragment } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { apiFetch, apiUpload, logout as apiLogout } from '../api'
 import AdminLayout from '../admin/components/AdminLayout'
@@ -15,6 +15,7 @@ import ExamLiveDetailPage from '../admin/pages/exams/ExamLiveDetailPage'
 import { PlannedQuestionBank, PlannedQuestionGeneration, PlannedQuestionReview } from '../admin/pages/questions/PlannedQuestionPages'
 import PlannedAuditLog from '../admin/pages/system/PlannedAuditLog'
 import { getHolidayInfo } from '../koreanHolidays'
+import { XT_LOGO_DATA_URI } from '../assets/xtLogo'
 
 /* ── Shared constants / helpers ─────────────────────────────── */
 const DEFAULT_TEAMS = [
@@ -30,6 +31,16 @@ function deriveSystemInfo(systemStatus) {
   const aiProviderLabel = { mock:'Mock 모드', gemini:'Gemini 연동', claude:'Claude 연동' }[aiProvider] || aiProvider
   const claudeConfigured = systemStatus?.claude_key_configured ?? false
   return { aiProvider, aiProviderLabel, claudeConfigured }
+}
+
+// 인쇄 팝업을 풀스크린 새 탭 대신 A4 용지 비율(210:297)에 맞춘 창 크기로 띄운다.
+// (시험지 PDF·결과 PDF·정오표 PDF 인쇄 창 모두 이 창 크기를 공유. landscape=true면 297:210 가로 비율)
+function openA4PrintWindow(landscape) {
+  const width = landscape ? 900 : 700
+  const height = landscape ? Math.round(width * 210 / 297) : Math.round(width * 297 / 210)
+  const left = Math.round((window.screen.width - width) / 2)
+  const top = Math.round((window.screen.height - height) / 2)
+  return window.open('', '_blank', `width=${width},height=${height},left=${left},top=${top}`)
 }
 
 // 시험지 문항 목록을 인쇄용 A4 HTML 문자열로 렌더링한다.
@@ -53,7 +64,9 @@ function buildExamPdfHtml({ docTitle, heading, teamLabel, questions }) {
 <title>${docTitle}</title>
 <style>
   @page { size: A4; margin: 20mm 18mm; }
-  body { font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: 10.5pt; color: #1a1a1a; }
+  html, body { margin: 0; }
+  body { background: #E5E7EB; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: 10.5pt; color: #1a1a1a; }
+  .page { background: #fff; width: 210mm; min-height: 297mm; margin: 10mm auto; padding: 20mm 18mm; box-sizing: border-box; box-shadow: 0 2px 14px rgba(0,0,0,0.18); }
   h1 { font-size: 16pt; font-weight: 800; text-align: center; margin-bottom: 4px; }
   .meta { text-align: center; font-size: 10pt; color: #555; margin-bottom: 24px; }
   hr { border: none; border-top: 1px solid #e2e8f0; margin: 0 0 20px; }
@@ -64,20 +77,29 @@ function buildExamPdfHtml({ docTitle, heading, teamLabel, questions }) {
   .opts { list-style: none; padding: 0; margin: 0 0 0 14px; }
   .opts li { display: flex; align-items: flex-start; gap: 6px; font-size: 10pt; padding: 2px 0; line-height: 1.45; }
   .opt-label { font-weight: 700; min-width: 16px; color: #555; }
+  .letterhead { margin-bottom: 8px; }
+  .letterhead img { height: 28px; width: auto; display: block; }
+  @media print {
+    body { background: #fff; }
+    .page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  }
 </style>
 </head>
 <body>
-  <h1>${heading}</h1>
-  <p class="meta">${teamLabel} · ${questions.length}문항 · 응시일: ___년 ___월 ___일 &nbsp;&nbsp; 성명: ________________ &nbsp;&nbsp; 사원번호: ________________</p>
-  <hr/>
-  <div class="grid">${rows}</div>
+  <div class="page">
+    <div class="letterhead"><img src="${XT_LOGO_DATA_URI}" alt="(주)엑스티"/></div>
+    <h1>${heading}</h1>
+    <p class="meta">${teamLabel} · ${questions.length}문항 · 응시일: ___년 ___월 ___일 &nbsp;&nbsp; 성명: ________________ &nbsp;&nbsp; 사원번호: ________________</p>
+    <hr/>
+    <div class="grid">${rows}</div>
+  </div>
 </body>
 </html>`
 }
 
 // 위 HTML을 새 창에서 인쇄한다. 팝업이 차단되면 안내 후 중단.
 function openExamPdf({ docTitle, heading, teamLabel, questions, toast }) {
-  const win = window.open('', '_blank')
+  const win = openA4PrintWindow()
   if (!win) { toast('팝업이 차단되어 PDF를 열 수 없습니다. 브라우저의 팝업 차단을 해제해주세요.', 'error'); return }
   win.document.write(buildExamPdfHtml({ docTitle, heading, teamLabel, questions }))
   win.document.close()
@@ -1994,6 +2016,41 @@ function computeBoxStats(scores) {
   }
 }
 
+const CATEGORY_ORDER = ['공통', '팀별', '환경안전', '일반상식']
+const DIFFICULTY_ORDER = ['상', '중', '하']
+
+function computeQuestionBreakdown(takers) {
+  const catTotals = {}
+  const diffTotals = {}
+  for (const t of takers) {
+    for (const q of t.results || []) {
+      if (q.category) {
+        const c = catTotals[q.category] || (catTotals[q.category] = { correct:0, total:0 })
+        c.total++
+        if (q.correct) c.correct++
+      }
+      if (q.difficulty) {
+        const d = diffTotals[q.difficulty] || (diffTotals[q.difficulty] = { correct:0, total:0 })
+        d.total++
+        if (q.correct) d.correct++
+      }
+    }
+  }
+  const toList = (totals, order) => {
+    const keys = [...order.filter(k => totals[k]), ...Object.keys(totals).filter(k => !order.includes(k))]
+    return keys.map(key => ({
+      key,
+      total: totals[key].total,
+      correct: totals[key].correct,
+      pct: totals[key].total ? Math.round(totals[key].correct / totals[key].total * 1000) / 10 : 0,
+    }))
+  }
+  return {
+    byCategory: toList(catTotals, CATEGORY_ORDER),
+    byDifficulty: toList(diffTotals, DIFFICULTY_ORDER),
+  }
+}
+
 function rankTakers(takers) {
   const sorted = [...takers].sort((a, b) => b.score - a.score)
   let rank = 0
@@ -2015,6 +2072,11 @@ function categoryBreakdown(results) {
     if (q.correct) c.correct += 1
   }
   return [...map.entries()].map(([cat, v]) => ({ cat, ...v }))
+}
+
+function categoryCountFor(results, cat) {
+  const found = categoryBreakdown(results).find(c => c.cat === cat)
+  return found ? `${found.correct}/${found.total}` : '-'
 }
 
 function niceUpperBound(v) {
@@ -2075,9 +2137,57 @@ function exportTakersExcel(examName, rankedTakers) {
   downloadBlob(new Blob([xml], { type: 'application/vnd.ms-excel' }), `${examName}_응시결과.xls`)
 }
 
+// 화면의 MiniBarRow와 동일한 규칙(최고값만 파란색, 나머지 회색)으로 정적 막대 목록을 만든다.
+function buildStaticMiniBarsHtml(list, unit) {
+  if (list.length === 0) {
+    return `<p style="font-size:9pt; color:#6B7280; margin:0;">데이터가 없습니다.</p>`
+  }
+  return list.map(v => `
+    <div style="display:flex; align-items:baseline; gap:10px; padding:4px 0; border-bottom:1px solid #F0F2F7;">
+      <span style="width:40px; flex-shrink:0; font-size:8.5pt; color:#6B7280; font-weight:600;">${xmlEscape(v.key)}</span>
+      <span style="font-size:9.5pt; font-weight:700; color:#111827;">${v.pct}${unit}</span>
+    </div>`).join('')
+}
+
+// 카드 박스 대신 단순 리스트 행으로 렌더링한다 — big이면 맨 윗줄(평균/합격률)처럼 폰트를 키운다.
+function statListRowHtml(label, value, { big } = {}) {
+  return `
+    <div style="display:flex; align-items:baseline; justify-content:space-between; padding:${big ? '9px 0' : '6px 0'}; border-bottom:1px solid #E1E5EF;">
+      <span style="font-size:${big ? '9.5pt' : '8.5pt'}; color:#6B7280; font-weight:600;">${label}</span>
+      <span style="font-size:${big ? '16pt' : '13pt'}; font-weight:800; color:#111827;">${value}</span>
+    </div>`
+}
+
 function exportTakersPdf(exam, rankedTakers, toast) {
   const rowsHtml = takerExportRows(rankedTakers).map(r => `
     <tr>${r.map(v => `<td>${xmlEscape(v)}</td>`).join('')}</tr>`).join('')
+
+  const scoreStats = computeBoxStats(rankedTakers.map(t => t.score))
+  const breakdown = computeQuestionBreakdown(rankedTakers)
+  const passPct = exam.taker_count ? Math.round(exam.pass_count / exam.taker_count * 100) : 0
+
+  const statCardsHtml = `
+    <div style="display:grid; grid-template-columns:repeat(2,1fr); grid-template-rows:repeat(3,1fr); gap:0 16px;">
+      ${statListRowHtml('평균', `${scoreStats.avg}점`, { big:true })}
+      ${statListRowHtml('합격률', `${passPct}%`, { big:true })}
+      ${statListRowHtml('최고점', `${scoreStats.max}점`)}
+      ${statListRowHtml('최저점', `${scoreStats.min}점`)}
+      ${statListRowHtml('중앙값', `${scoreStats.median}점`)}
+      ${statListRowHtml('정답률', `${exam.accuracy_pct}%`)}
+    </div>`
+
+  const barsHtml = `
+    <div style="display:flex; gap:12px;">
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:8.5pt; font-weight:700; color:#6B7280; margin-bottom:5px;">주제별 정답률</div>
+        ${buildStaticMiniBarsHtml(breakdown.byCategory, '%')}
+      </div>
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:8.5pt; font-weight:700; color:#6B7280; margin-bottom:5px;">난이도별 정답률</div>
+        ${buildStaticMiniBarsHtml(breakdown.byDifficulty, '%')}
+      </div>
+    </div>`
+
   const html = `<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -2085,24 +2195,45 @@ function exportTakersPdf(exam, rankedTakers, toast) {
 <title>${xmlEscape(exam.name)} 응시 결과</title>
 <style>
   @page { size: A4; margin: 18mm; }
-  body { font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color:#1a1a1a; }
+  html, body { margin: 0; }
+  body { background: #E5E7EB; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color:#1a1a1a; }
+  .page { position:relative; background:#fff; width:210mm; min-height:297mm; margin:10mm auto; padding:18mm; box-sizing:border-box; box-shadow:0 2px 14px rgba(0,0,0,0.18); }
   h1 { font-size:18pt; margin:0 0 4px; }
-  .meta { font-size:10.5pt; color:#555; margin-bottom:20px; }
+  .meta { font-size:10.5pt; color:#555; margin-bottom:16px; }
+  .summary { display:flex; align-items:stretch; gap:14px; margin-bottom:22px; page-break-inside:avoid; }
+  .summary .cards { flex:0 0 34%; align-self:flex-start; }
+  .summary .divider { width:1px; background:#E1E5EF; flex-shrink:0; }
+  .summary .bars { flex:0 0 34%; min-width:0; align-self:flex-start; }
   table { width:100%; border-collapse:collapse; font-size:10pt; }
   th, td { padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:left; }
   th { background:#f8fafc; font-weight:700; }
+  .watermark { position:absolute; top:50%; left:50%; width:55%; transform:translate(-50%,-50%); opacity:0.1; z-index:0; pointer-events:none; }
+  .watermark img { width:100%; height:auto; display:block; }
+  .page > *:not(.watermark) { position:relative; z-index:1; }
+  @media print {
+    body { background:#fff; }
+    .page { width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
+  }
 </style>
 </head>
 <body>
-  <h1>${xmlEscape(exam.name)} 응시 결과</h1>
-  <p class="meta">${xmlEscape(exam.team_name)} · 응시 ${exam.taker_count}명 · 평균 ${exam.avg_score}점 · 합격 ${exam.pass_count}명</p>
-  <table>
-    <thead><tr>${EXPORT_HEADERS.map(h => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
+  <div class="page">
+    <div class="watermark"><img src="${XT_LOGO_DATA_URI}" alt=""/></div>
+    <h1>${xmlEscape(exam.name)} 응시 결과</h1>
+    <p class="meta">${xmlEscape(exam.team_name)} · 응시 ${exam.taker_count}명 · 미응시 ${exam.absent_count}명 · 평균 ${exam.avg_score}점 · 합격 ${exam.pass_count}명</p>
+    <div class="summary">
+      <div class="cards">${statCardsHtml}</div>
+      <div class="divider"></div>
+      <div class="bars">${barsHtml}</div>
+    </div>
+    <table>
+      <thead><tr>${EXPORT_HEADERS.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  </div>
 </body>
 </html>`
-  const win = window.open('', '_blank')
+  const win = openA4PrintWindow()
   if (!win) { toast?.('팝업이 차단되어 PDF를 열 수 없습니다. 브라우저의 팝업 차단을 해제해주세요.', 'error'); return }
   win.document.write(html)
   win.document.close()
@@ -2110,7 +2241,108 @@ function exportTakersPdf(exam, rankedTakers, toast) {
   setTimeout(() => { win.print() }, 300)
 }
 
-function StatTile({ label, value, sub, emphasize }) {
+// 전체 응시자 정오표를 A4 가로 인쇄용 HTML로 만든다 — 문항 본문 없이 정답/응답/O·X만,
+// 색상 강조 없이 전부 검은 글씨(요청사항)로 표시한다.
+function buildAnswerSheetHtml(exam, rankedTakers, qIds) {
+  const headerCells = qIds.map((qid, i) => `<th>${i + 1}</th>`).join('')
+  const rowsHtml = rankedTakers.map(t => {
+    const byId = Object.fromEntries((t.results || []).map(q => [q.q_id, q]))
+    const answerCells = qIds.map(qid => `<td>${xmlEscape(byId[qid]?.answer || '-')}</td>`).join('')
+    const userCells = qIds.map(qid => `<td>${xmlEscape(byId[qid]?.user_answer || '-')}</td>`).join('')
+    const oxCells = qIds.map(qid => {
+      const q = byId[qid]
+      return `<td>${q ? (q.correct ? 'O' : 'X') : '-'}</td>`
+    }).join('')
+    return `
+      <tr>
+        <td class="name" rowspan="3">${xmlEscape(t.name)}</td>
+        <td class="label">정답</td>
+        ${answerCells}
+        <td class="score" rowspan="3">${t.score}점</td>
+      </tr>
+      <tr>
+        <td class="label">응답</td>
+        ${userCells}
+      </tr>
+      <tr class="last">
+        <td class="label">O/X</td>
+        ${oxCells}
+      </tr>`
+  }).join('')
+
+  return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<title>${xmlEscape(exam.name)} 정오표</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm; }
+  html, body { margin: 0; }
+  body { background:#E5E7EB; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color:#111827; }
+  .page { position:relative; background:#fff; width:297mm; min-height:210mm; margin:10mm auto; padding:14mm; box-sizing:border-box; box-shadow:0 2px 14px rgba(0,0,0,0.18); }
+  h1 { font-size:15pt; margin:0 0 4px; color:#111827; }
+  .meta { font-size:9.5pt; color:#111827; margin-bottom:14px; }
+  .table-wrap { width:80%; margin:0 auto; }
+  table { width:100%; border-collapse:collapse; font-size:9.5pt; color:#111827; }
+  th, td { text-align:center; padding:5px 6px; color:#111827; }
+  th { font-weight:700; border-bottom:1px solid #999; }
+  td.name { text-align:left; font-weight:700; vertical-align:top; border-bottom:1px solid #999; padding-left:8px; }
+  td.label { text-align:left; padding-left:8px; }
+  td.score { text-align:right; font-weight:800; vertical-align:top; border-bottom:1px solid #999; padding-right:8px; }
+  tr.last td { border-bottom:1px solid #999; padding-bottom:8px; }
+  .watermark { position:absolute; top:50%; left:50%; width:45%; transform:translate(-50%,-50%); opacity:0.1; z-index:0; pointer-events:none; }
+  .watermark img { width:100%; height:auto; display:block; }
+  .page > *:not(.watermark) { position:relative; z-index:1; }
+  @media print {
+    body { background:#fff; }
+    .page { width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="watermark"><img src="${XT_LOGO_DATA_URI}" alt=""/></div>
+    <h1>${xmlEscape(exam.name)} 정오표</h1>
+    <p class="meta">${xmlEscape(exam.team_name)} · 응시 ${exam.taker_count}명</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th style="text-align:left;">이름</th><th style="text-align:left;">구분</th>${headerCells}<th style="text-align:right;">점수</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+function exportAnswerSheetPdf(exam, rankedTakers, qIds, toast) {
+  const html = buildAnswerSheetHtml(exam, rankedTakers, qIds)
+  const win = openA4PrintWindow(true)
+  if (!win) { toast?.('팝업이 차단되어 PDF를 열 수 없습니다. 브라우저의 팝업 차단을 해제해주세요.', 'error'); return }
+  win.document.write(html)
+  win.document.close()
+  win.focus()
+  setTimeout(() => { win.print() }, 300)
+}
+
+function StatTile({ label, value, sub, emphasize, compact }) {
+  if (compact) {
+    return (
+      <div
+        title={sub || undefined}
+        style={{
+          background: emphasize ? 'var(--accent-light)' : 'var(--bg)',
+          border: `1px solid ${emphasize ? 'var(--accent)' : 'var(--border)'}`,
+          borderRadius:6, padding:'13px 9px',
+          display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:6,
+        }}>
+        <div style={{ fontSize:11, color:'var(--text-muted)', fontWeight:600, whiteSpace:'nowrap' }}>{label}</div>
+        <div style={{ fontSize:22, fontWeight:800, color: emphasize ? 'var(--accent-dark)' : 'var(--text)', whiteSpace:'nowrap' }}>{value}</div>
+      </div>
+    )
+  }
   return (
     <div style={{
       background: emphasize ? 'var(--accent-light)' : 'var(--bg)',
@@ -2124,13 +2356,13 @@ function StatTile({ label, value, sub, emphasize }) {
   )
 }
 
-function MiniBarRow({ label, value, unit, max, danger }) {
+function MiniBarRow({ label, value, unit, max, highlight }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
     <div style={{ display:'flex', alignItems:'center', gap:10 }}>
       <div style={{ width:56, fontSize:12, color:'var(--text-muted)', fontWeight:600, flexShrink:0 }}>{label}</div>
       <div style={{ flex:1, height:18, background:'var(--bg)', borderRadius:4, overflow:'hidden' }}>
-        <div style={{ height:'100%', width:`${pct}%`, background: danger ? '#F3AFAE' : 'var(--accent)', borderRadius:'0 4px 4px 0', transition:'width 0.2s' }} />
+        <div style={{ height:'100%', width:`${pct}%`, background: highlight ? 'var(--accent)' : '#6B7280', borderRadius:'0 4px 4px 0', transition:'width 0.2s' }} />
       </div>
       <div style={{ width:52, textAlign:'right', fontSize:12.5, fontWeight:700, color:'var(--text)', fontVariantNumeric:'tabular-nums', flexShrink:0 }}>{value}{unit}</div>
     </div>
@@ -2242,8 +2474,7 @@ function Results({ filters, onFiltersChange }) {
   const [error, setError] = useState('')
   const [teamFilter, setTeamFilter] = useState(() => filters?.teams ?? [])
   const [selectedExamId, setSelectedExamId] = useState(null)
-  const [expandedTaker, setExpandedTaker] = useState(null)
-  const [answerSheetOpen, setAnswerSheetOpen] = useState(false)
+  const [breakdownMode, setBreakdownMode] = useState('category')
   const { toast, ToastContainer } = useToast()
 
   useEffect(() => {
@@ -2270,6 +2501,18 @@ function Results({ filters, onFiltersChange }) {
 
   const rankedTakers = selectedExam ? rankTakers(selectedExam.takers) : []
   const scoreStats = selectedExam ? computeBoxStats(selectedExam.takers.map(t => t.score)) : null
+  const breakdown = selectedExam ? computeQuestionBreakdown(selectedExam.takers) : null
+  const categoryKeys = breakdown ? breakdown.byCategory.map(v => v.key) : []
+  const qIds = (() => {
+    const seen = new Set()
+    const ids = []
+    for (const t of rankedTakers) {
+      for (const q of t.results || []) {
+        if (!seen.has(q.q_id)) { seen.add(q.q_id); ids.push(q.q_id) }
+      }
+    }
+    return ids
+  })()
 
   function toggleTeamFilter(teamCode) {
     setTeamFilter(prev => {
@@ -2281,13 +2524,7 @@ function Results({ filters, onFiltersChange }) {
 
   function openExam(examSetId) {
     setSelectedExamId(examSetId)
-    setExpandedTaker(null)
-    setAnswerSheetOpen(false)
-  }
-
-  function toggleTaker(i) {
-    setExpandedTaker(prev => prev === i ? null : i)
-    setAnswerSheetOpen(false)
+    setBreakdownMode('category')
   }
 
   return (
@@ -2298,21 +2535,52 @@ function Results({ filters, onFiltersChange }) {
           <Card title={selectedExam.name} action={<BtnOutlineSm onClick={() => setSelectedExamId(null)}>← 시험 목록으로</BtnOutlineSm>}>
             <div style={{ fontSize:12.5, color:'var(--text-muted)', marginBottom:16 }}>
               {selectedExam.team_name} · 응시 <b style={{ color:'var(--text)' }}>{selectedExam.taker_count}명</b>
+              {' '}· 미응시 <b style={{ color: selectedExam.absent_count > 0 ? 'var(--danger)' : 'var(--text)' }}>{selectedExam.absent_count}명</b>
             </div>
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(110px, 1fr))', gap:12 }}>
-              <StatTile label="평균" value={`${scoreStats.avg}점`} />
-              <StatTile label="중앙값" value={`${scoreStats.median}점`} />
-              <StatTile label="최고점" value={`${scoreStats.max}점`} />
-              <StatTile label="최저점" value={`${scoreStats.min}점`} />
-              <StatTile label="정답률" value={`${selectedExam.accuracy_pct}%`} />
-              <StatTile label="합격률" emphasize
-                value={`${selectedExam.taker_count ? Math.round(selectedExam.pass_count / selectedExam.taker_count * 100) : 0}%`}
-                sub={`${selectedExam.pass_count}/${selectedExam.taker_count}명 합격`} />
+            <div style={{ display:'flex', gap:28, alignItems:'stretch' }}>
+              <div style={{ flex:'0 0 360px', display:'grid', gridTemplateColumns:'repeat(3, 1fr)', gridTemplateRows:'repeat(2, 1fr)', gap:10, alignSelf:'flex-start' }}>
+                <StatTile compact label="평균" value={`${scoreStats.avg}점`} />
+                <StatTile compact label="최고점" value={`${scoreStats.max}점`} />
+                <StatTile compact label="정답률" value={`${selectedExam.accuracy_pct}%`} />
+                <StatTile compact label="중앙값" value={`${scoreStats.median}점`} />
+                <StatTile compact label="최저점" value={`${scoreStats.min}점`} />
+                <StatTile compact label="합격률" emphasize
+                  value={`${selectedExam.taker_count ? Math.round(selectedExam.pass_count / selectedExam.taker_count * 100) : 0}%`}
+                  sub={`${selectedExam.pass_count}/${selectedExam.taker_count}명 합격`} />
+              </div>
+              <div style={{ width:1, background:'var(--border)', flexShrink:0 }} />
+              <div style={{ flex:'0 0 390px', minWidth:0, alignSelf:'flex-start' }}>
+                <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+                  <div style={{ fontSize:12.5, fontWeight:700, color:'var(--text-muted)' }}>문항별 정답률</div>
+                  <div style={{ display:'flex', border:'1px solid var(--border)', borderRadius:6, overflow:'hidden' }}>
+                    {[['category', '주제'], ['difficulty', '난이도']].map(([mode, label]) => (
+                      <button key={mode} onClick={() => setBreakdownMode(mode)} style={{
+                        border:'none', cursor:'pointer', fontSize:11, fontWeight:700, padding:'5px 10px',
+                        background: breakdownMode === mode ? 'var(--accent)' : 'var(--card)',
+                        color: breakdownMode === mode ? 'white' : 'var(--text-muted)',
+                      }}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                  {(() => {
+                    const list = breakdownMode === 'category' ? breakdown.byCategory : breakdown.byDifficulty
+                    if (list.length === 0) {
+                      return <p style={{ fontSize:12, color:'var(--text-muted)' }}>데이터가 없습니다.</p>
+                    }
+                    const bestPct = Math.max(...list.map(v => v.pct))
+                    return list.map(v => (
+                      <MiniBarRow key={v.key} label={v.key} value={v.pct} unit="%" max={100} highlight={v.pct === bestPct} />
+                    ))
+                  })()}
+                </div>
+              </div>
+              <div style={{ width:1, background:'var(--border)', flexShrink:0 }} />
+              <div style={{ flex:1, minWidth:0, alignSelf:'flex-start' }}>
+                <div style={{ fontSize:12.5, fontWeight:700, color:'var(--text-muted)', marginBottom:8 }}>점수 분포</div>
+                <ScoreBoxPlot takers={selectedExam.takers} stats={scoreStats} passScore={selectedExam.pass_score} />
+              </div>
             </div>
-          </Card>
-
-          <Card title="점수 분포">
-            <ScoreBoxPlot takers={selectedExam.takers} stats={scoreStats} passScore={selectedExam.pass_score} />
           </Card>
 
           <Card
@@ -2323,68 +2591,22 @@ function Results({ filters, onFiltersChange }) {
                 <BtnOutlineSm onClick={() => exportTakersCsv(selectedExam.name, rankedTakers)}>CSV 저장</BtnOutlineSm>
                 <BtnOutlineSm onClick={() => exportTakersExcel(selectedExam.name, rankedTakers)}>Excel 저장</BtnOutlineSm>
                 <BtnOutlineSm onClick={() => exportTakersPdf(selectedExam, rankedTakers, toast)}>PDF 저장</BtnOutlineSm>
+                <BtnOutlineSm onClick={() => exportAnswerSheetPdf(selectedExam, rankedTakers, qIds, toast)}>정오표 보기</BtnOutlineSm>
               </div>
             }
           >
-            <DataTable headers={['등수','이름','점수','결과','응시일','']}>
+            <DataTable headers={['등수','이름','점수','결과','응시일', ...categoryKeys]}>
               {rankedTakers.map((t, i) => (
-                <Fragment key={i}>
-                  <tr style={{ cursor:'pointer' }} onClick={() => toggleTaker(i)}>
-                    <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.rank}</td>
-                    <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:500 }}>{t.name}</td>
-                    <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{t.score}점</td>
-                    <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><Badge type={t.pass ? 'success' : 'danger'}>{t.pass ? '합격' : '재교육'}</Badge></td>
-                    <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.date}</td>
-                    <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--accent)', whiteSpace:'nowrap' }}>{expandedTaker === i ? '접기 ▲' : '상세 ▼'}</td>
-                  </tr>
-                  {expandedTaker === i && (
-                    <tr>
-                      <td colSpan={6} style={{ padding:'12px 18px 18px', borderBottom:'1px solid var(--border)', background:'#FAFAFA' }}>
-                        <div style={{ fontSize:11, fontWeight:700, color:'var(--text-muted)', marginBottom:8 }}>문제 영역별 정답 수</div>
-                        <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:14 }}>
-                          {categoryBreakdown(t.results).length === 0 ? (
-                            <span style={{ fontSize:12, color:'var(--text-muted)' }}>영역별 데이터가 없습니다.</span>
-                          ) : categoryBreakdown(t.results).map(c => (
-                            <span key={c.cat} style={{ fontSize:12, padding:'5px 10px', borderRadius:20, background:'white', border:'1px solid var(--border)', color:'var(--text)' }}>
-                              {c.cat} <b style={{ color: c.correct === c.total ? 'var(--success)' : 'var(--text)' }}>{c.correct}</b>/{c.total}
-                            </span>
-                          ))}
-                        </div>
-
-                        <BtnOutlineSm onClick={() => setAnswerSheetOpen(o => !o)}>
-                          {answerSheetOpen ? '정오표 닫기 ▲' : '정오표 보기 ▼'}
-                        </BtnOutlineSm>
-
-                        {answerSheetOpen && (
-                          t.results.length === 0 ? (
-                            <p style={{ fontSize:12, color:'var(--text-muted)', marginTop:10 }}>문항별 상세 데이터가 없습니다.</p>
-                          ) : (
-                            <table style={{ width:'100%', borderCollapse:'collapse', marginTop:10 }}>
-                              <thead>
-                                <tr>{['문항','난이도','정답','응답','정오'].map(h => (
-                                  <th key={h} style={{ textAlign:'left', fontSize:11, fontWeight:700, color:'var(--text-muted)', padding:'6px 8px', borderBottom:'1px solid var(--border)' }}>{h}</th>
-                                ))}</tr>
-                              </thead>
-                              <tbody>
-                                {t.results.map((q, qi) => (
-                                  <tr key={qi}>
-                                    <td style={{ fontSize:12, padding:'6px 8px', maxWidth:340 }} title={q.question || ''}>
-                                      <div style={{ overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis', maxWidth:340 }}>{q.question || q.q_id}</div>
-                                    </td>
-                                    <td style={{ fontSize:12, padding:'6px 8px' }}>{q.difficulty || '-'}</td>
-                                    <td style={{ fontSize:12, padding:'6px 8px', fontWeight:700 }}>{q.answer || '-'}</td>
-                                    <td style={{ fontSize:12, padding:'6px 8px', fontWeight:700 }}>{q.user_answer || '-'}</td>
-                                    <td style={{ fontSize:13, padding:'6px 8px', fontWeight:800, color: q.correct ? 'var(--success)' : 'var(--danger)' }}>{q.correct ? 'O' : 'X'}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          )
-                        )}
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
+                <tr key={i}>
+                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.rank}</td>
+                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:500 }}>{t.name}</td>
+                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700, fontVariantNumeric:'tabular-nums' }}>{t.score}점</td>
+                  <td style={{ fontSize:13, padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><Badge type={t.pass ? 'success' : 'danger'}>{t.pass ? '합격' : '재교육'}</Badge></td>
+                  <td style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{t.date}</td>
+                  {categoryKeys.map(cat => (
+                    <td key={cat} style={{ fontSize:12, padding:'11px 18px', borderBottom:'1px solid var(--border)', fontVariantNumeric:'tabular-nums' }}>{categoryCountFor(t.results, cat)}</td>
+                  ))}
+                </tr>
               ))}
             </DataTable>
           </Card>
@@ -2422,9 +2644,12 @@ function Results({ filters, onFiltersChange }) {
               <div>
                 <div style={{ fontSize:12, fontWeight:700, color:'var(--text-muted)', marginBottom:12 }}>팀별 평균 점수</div>
                 <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-                  {data.team_averages.map((t, i) => (
-                    <MiniBarRow key={t.team_code} label={t.team_name} value={t.avg_score} unit="점" max={100} danger={i === 0} />
-                  ))}
+                  {(() => {
+                    const bestAvg = Math.max(...data.team_averages.map(t => t.avg_score))
+                    return data.team_averages.map(t => (
+                      <MiniBarRow key={t.team_code} label={t.team_name} value={t.avg_score} unit="점" max={100} highlight={t.avg_score === bestAvg} />
+                    ))
+                  })()}
                 </div>
               </div>
               <div>
@@ -2437,9 +2662,9 @@ function Results({ filters, onFiltersChange }) {
                     if (scored.length === 0) {
                       return <p style={{ fontSize:12, color:'var(--text-muted)' }}>난이도별 데이터가 없습니다.</p>
                     }
-                    const weakest = scored.reduce((a, b) => a.pct < b.pct ? a : b)
+                    const best = scored.reduce((a, b) => a.pct > b.pct ? a : b)
                     return scored.map(v => (
-                      <MiniBarRow key={v.d} label={v.d} value={v.pct} unit="%" max={100} danger={v.d === weakest.d} />
+                      <MiniBarRow key={v.d} label={v.d} value={v.pct} unit="%" max={100} highlight={v.d === best.d} />
                     ))
                   })()}
                 </div>
