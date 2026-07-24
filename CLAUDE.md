@@ -363,20 +363,27 @@ catch-all이 응답해 `Unexpected token '<'` JSON 파싱 에러), "시험 삭�
 405 Method Not Allowed)로 깨진다. 프론트 `Admin.jsx`의 `ExamAssign`도 `validSets()`로 같은 방어를 이중으로
 하고 있으니, 새로 `setSets(...)`를 호출하는 곳을 추가할 때 이 필터를 거치지 않고 원본 배열을 그대로 쓰지 말 것.
 
-### 시험지 원본(`workflow_status=paper`)은 시험 관리·응시 현황 목록에서 항상 제외할 것
+### 시험지 원본(`workflow_status=paper`)은 회차가 하나라도 생기면 시험 관리·응시 현황 목록에서 빠진다
 `admin_service.create_exam_set()`(POST `/api/admin/exam-sets`, 시험지 생성관리의 시험지 생성·수정본 저장)이 만드는
-행은 문항 구성을 확정하는 원본 템플릿일 뿐 실제 배정·응시 대상이 아니다. 이 행은 `exam_datetime`을 절대 갖지
-않으므로, 필터링하지 않으면 시험 생성관리(`ExamAssign`)의 "일정 미정" 달력 보관함과 목록 보기에 영원히 남는다
-— 관리자가 그 원본에서 `POST /api/admin/exam-sets/from-paper`로 실제 회차를 만들어 일정을 잡고 배정을 마쳐도,
-원본 행 자체는 별도 `exam_id`를 가진 채 그대로 남아 있어 "배정까지 했는데 계속 일정 미정에 뜬다"처럼 보이는
-버그가 있었다(원본과 회차가 이름·문항 구성이 같아 관리자 입장에서는 같은 시험처럼 보임). 그래서
+행은 문항 구성을 확정하는 원본 템플릿일 뿐 그 자체로는 실제 배정·응시 대상이 아니다. 이 행은 `exam_datetime`을
+절대 갖지 않으므로, 필터링하지 않으면 시험 생성관리(`ExamAssign`)의 "일정 미정" 달력 보관함과 목록 보기에
+영원히 남는다 — 관리자가 그 원본에서 `POST /api/admin/exam-sets/from-paper`로 실제 회차를 만들어 일정을 잡고
+배정을 마쳐도, 원본 행 자체는 별도 `exam_id`를 가진 채 그대로 남아 있어 "배정까지 했는데 계속 일정 미정에 뜬다"
+처럼 보이는 버그가 있었다(원본과 회차가 이름·문항 구성이 같아 관리자 입장에서는 같은 시험처럼 보임). 그래서
 `create_exam_set()`은 저장 시 확장 컬럼 `workflow_status="paper"`를, `create_exam_round_from_paper()`는
-`workflow_status="exam_round"`를 함께 기록하고, `admin_service.list_exam_sets()`(시험 생성관리·응시 현황이
-쓰는 `GET /api/admin/exam-sets`의 유일한 백엔드 함수)는 `workflow_status == "paper"`인 행을 응답에서 제외한다.
-이 구분이 생기기 전에 만들어진 기존 행은 `workflow_status`가 비어 있으므로 그대로 노출된다(하위 호환). 시험지
-목록·상세(`/api/admin/exam-sets/papers`, `.../questions`)는 `exam_set_repo`를 직접 읽는 별도 함수라 이 필터의
-영향을 받지 않는다 — 새로 "시험 생성"류 API를 추가할 때 이 필터를 우회해 원본 시험지 행을 실제 시험처럼
-노출시키지 말 것.
+`workflow_status="exam_round"`를 함께 기록한다.
+
+다만 원본을 무조건 숨기면 "시험지만 만들어놓고 회차를 한 번도 안 만든" 경우를 관리자가 놓치기 쉬우므로,
+`admin_service.list_exam_sets()`(시험 생성관리·응시 현황이 쓰는 `GET /api/admin/exam-sets`의 유일한 백엔드
+함수)는 **같은 `exam_set_id`에 `workflow_status="exam_round"`인 행이 하나라도 있을 때만** 그 그룹의 `paper`
+행을 응답에서 제외한다 — 회차를 한 번도 만든 적 없는 원본은 그대로 노출돼 "일정 미정"에 정상적으로 뜬다.
+회차를 한 번이라도 만든 뒤에는 그 회차의 일정·배정 여부와 무관하게 원본을 영구히 숨긴다(그렇지 않으면 회차에
+일정·배정을 마친 뒤에도 원본이 계속 일정 미정에 남는 버그가 재발한다). 이 구분이 생기기 전에 만들어진 기존
+행은 `workflow_status`가 비어 있으므로 그대로 노출된다(하위 호환) — `backend/scripts/backfill_exam_workflow_status.py`
+가 같은 `exam_set_id` 그룹 안에서 실제 사용 여부(`exam_datetime`/`assigned_users`)를 보고 `paper`/`exam_round`를
+소급 기록해준다. 시험지 목록·상세(`/api/admin/exam-sets/papers`, `.../questions`)는 `exam_set_repo`를 직접 읽는
+별도 함수라 이 필터의 영향을 받지 않는다 — 새로 "시험 생성"류 API를 추가할 때 이 필터를 우회해 원본 시험지
+행을 실제 시험처럼 노출시키지 말 것.
 
 ### 응시 전 화면(`GET /api/exam/assigned-name`)은 이름뿐 아니라 시험시간·문항수도 반환해야 함
 `exam_service.get_assigned_exam_preview()`는 로그인 직후~"시험 시작하기" 클릭 전 화면(`Exam.jsx`의
@@ -497,11 +504,12 @@ python scripts/migrate_questions_to_sheets.py --apply
 python scripts/backfill_exam_workflow_status.py --apply
 ```
 
-`backfill_exam_workflow_status.py`는 위 "시험지 원본(workflow_status=paper)은 시험 관리·응시 현황
-목록에서 항상 제외할 것" 항목이 생기기 전에 만들어진 기존 시험지 원본 행에 `workflow_status=paper`를
-소급 기록한다. 같은 `exam_set_id`를 가진 다른 행이 실제로 사용된 적이 있고(예: `exam_datetime`이나
-`assigned_users`가 채워짐) 이 행 자체는 미사용일 때만 표시하는 보수적 판단이라, 회차 개념이 생기기 전
-방식으로 만든 단독 시험은 건드리지 않는다.
+`backfill_exam_workflow_status.py`는 위 "시험지 원본(workflow_status=paper)은 회차가 하나라도 생기면
+시험 관리·응시 현황 목록에서 빠진다" 항목이 생기기 전에 만들어진 기존 행에 `workflow_status`(paper/
+exam_round)를 소급 기록한다. 같은 `exam_set_id`를 가진 행이 둘 이상이고 그중 최소 하나는 실제로
+사용된 적 있고(`exam_datetime` 또는 `assigned_users`가 채워짐) 최소 하나는 미사용일 때만 동작하는
+보수적 판단이라, 회차 개념이 생기기 전 방식으로 만든 단독 시험이나 판단 근거가 없는 그룹은 건드리지
+않는다.
 
 ### Phase 1 운영 안전 계약
 

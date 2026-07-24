@@ -46,7 +46,9 @@ class FakeExamSets:
 
 
 class ExamManagementPaperFilterTests(unittest.TestCase):
-    def test_paper_created_via_create_exam_set_is_marked_and_hidden(self):
+    def test_paper_with_no_round_yet_is_marked_paper_but_stays_visible(self):
+        # 아직 이 시험지로 회차를 한 번도 만든 적이 없으면, "이 시험지 아직 시험으로
+        # 안 만들었다"를 놓치지 않도록 원본 자체가 목록에 남아 일정 미정으로 뜬다.
         exam_sets = FakeExamSets()
         with patch("repositories.question_repo", FakeQuestions({"Q1": "approved"})), \
              patch("repositories.exam_set_repo", exam_sets):
@@ -54,10 +56,7 @@ class ExamManagementPaperFilterTests(unittest.TestCase):
             visible = admin_service.list_exam_sets()
 
         self.assertEqual(created["workflow_status"], "paper")
-        # 원본 시험지는 일정·배정 대상이 아니므로 시험 관리/응시 현황이 쓰는 목록에서 빠져야 한다.
-        self.assertNotIn(created["exam_id"], [row["exam_id"] for row in visible])
-        # 시험지 목록(팝업/시험지 생성관리)은 원본이 그대로 보여야 하므로 저장소 자체는 건드리지 않는다.
-        self.assertIn(created["exam_id"], [row["exam_id"] for row in exam_sets.list_exam_sets()])
+        self.assertIn(created["exam_id"], [row["exam_id"] for row in visible])
 
     def test_round_created_via_from_paper_is_marked_and_visible(self):
         exam_sets = FakeExamSets()
@@ -72,7 +71,25 @@ class ExamManagementPaperFilterTests(unittest.TestCase):
         self.assertEqual(round_["workflow_status"], "exam_round")
         visible_ids = [row["exam_id"] for row in visible]
         self.assertIn(round_["exam_id"], visible_ids)
-        # 같은 exam_set_id를 공유하는 원본 시험지는 여전히 목록에서 제외된다.
+        # 회차를 한 번이라도 만든 뒤에는 원본 시험지는 영구히 목록에서 빠진다.
+        self.assertNotIn(paper["exam_id"], visible_ids)
+
+    def test_paper_stays_hidden_even_when_its_round_has_no_date(self):
+        # 회차를 만들었지만 그 회차에 아직 일시를 안 넣은 경우에도(회차 자체가 일정
+        # 미정으로 떠야 하는 케이스), 원본은 다시 노출되면 안 된다 — 그러면 회차를
+        # 만들어 배정을 마친 뒤에도 원본이 계속 일정 미정에 남던 예전 버그가 재발한다.
+        exam_sets = FakeExamSets()
+        with patch("repositories.question_repo", FakeQuestions({"Q1": "approved"})), \
+             patch("repositories.exam_set_repo", exam_sets):
+            paper = admin_service.create_exam_set("시험지", "T1", ["Q1"])
+            round_ = admin_service.create_exam_round_from_paper(
+                paper["exam_set_id"], name="1회차",
+            )
+            visible = admin_service.list_exam_sets()
+
+        self.assertEqual(round_.get("exam_datetime"), "")
+        visible_ids = [row["exam_id"] for row in visible]
+        self.assertIn(round_["exam_id"], visible_ids)
         self.assertNotIn(paper["exam_id"], visible_ids)
 
     def test_legacy_rows_without_workflow_status_stay_visible(self):
