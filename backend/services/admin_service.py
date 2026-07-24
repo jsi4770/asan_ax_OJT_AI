@@ -1022,7 +1022,13 @@ def approve_new_user(employee_id: str, name: str, team: str, approved_by_name: s
 
 def list_exam_sets() -> list:
     from repositories import exam_set_repo
-    return exam_set_repo.list_exam_sets()
+    # 시험지 생성관리(create_exam_set)에서 만든 원본 템플릿은 일정·배정 대상이 아니므로
+    # 시험 생성관리·응시 현황이 쓰는 이 목록에서 제외한다. workflow_status가 없는 기존
+    # 행(이 구분이 생기기 전에 만들어진 시험)은 그대로 노출해 하위 호환을 유지한다.
+    return [
+        row for row in exam_set_repo.list_exam_sets()
+        if row.get("workflow_status") != "paper"
+    ]
 
 
 def _load_approved_exam_questions(question_repo, question_ids: list[str]) -> list[dict]:
@@ -1254,7 +1260,10 @@ def create_exam_set(
         )
 
     # exam_category는 Phase4 dual-write 플래그와 무관하게 항상 확장 컬럼에 기록한다.
-    metadata = {"exam_category": exam_category, **(metadata or {})}
+    # workflow_status="paper"는 이 행이 시험지 생성관리에서 만든 원본(문항 구성 템플릿)이며
+    # 실제 배정·응시 대상 회차가 아님을 표시한다 — list_exam_sets()가 시험 관리·응시 현황
+    # 화면에서 이 행을 걸러내 "일정 미정"에 영구적으로 남는 유령 항목이 되지 않게 한다.
+    metadata = {"exam_category": exam_category, "workflow_status": "paper", **(metadata or {})}
 
     data = {
         "exam_set_id": exam_set_id,
@@ -1454,7 +1463,9 @@ def create_exam_round_from_paper(
             version, scores, evaluation_type, idempotency_key
         )
     # exam_category는 Phase4 dual-write 플래그와 무관하게 항상 확장 컬럼에 기록한다.
-    metadata = {"exam_category": exam_category, **(metadata or {})}
+    # workflow_status="exam_round"는 이 행이 시험지를 실제 일정·배정으로 실행하는 회차임을
+    # 표시한다 (create_exam_set의 "paper"와 구분 — 자세한 이유는 그쪽 주석 참고).
+    metadata = {"exam_category": exam_category, "workflow_status": "exam_round", **(metadata or {})}
     _, exam_id = build_exam_ids(idempotency_key)
     data = {
         "exam_set_id": exam_set_id,
