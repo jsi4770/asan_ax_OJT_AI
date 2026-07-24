@@ -1018,12 +1018,24 @@ def approve_new_user(employee_id: str, name: str, team: str, approved_by_name: s
 
 def list_exam_sets() -> list:
     from repositories import exam_set_repo
-    # 시험지 생성관리(create_exam_set)에서 만든 원본 템플릿은 일정·배정 대상이 아니므로
-    # 시험 생성관리·응시 현황이 쓰는 이 목록에서 제외한다. workflow_status가 없는 기존
-    # 행(이 구분이 생기기 전에 만들어진 시험)은 그대로 노출해 하위 호환을 유지한다.
+    rows = exam_set_repo.list_exam_sets()
+    # 시험지 생성관리(create_exam_set)에서 만든 원본 템플릿은 그 자체로는 일정·배정 대상이
+    # 아니지만, 아직 한 번도 회차(create_exam_round_from_paper)를 만든 적 없는 시험지는
+    # "이 시험지, 아직 시험으로 안 만들었다"를 놓치지 않도록 그대로 노출해 일정 미정으로
+    # 뜨게 한다. 회차를 한 번이라도 만든 뒤에는 그 회차가 실제 관리 대상이므로, 원본은
+    # 회차의 일정·배정 여부와 무관하게 영구히 숨긴다 — 이 조건이 없으면 회차를 만들어
+    # 일정·배정을 끝낸 뒤에도 원본이 일정 미정에 계속 남는 예전 버그가 재발한다.
+    exam_set_ids_with_rounds = {
+        row.get("exam_set_id")
+        for row in rows
+        if row.get("workflow_status") == "exam_round"
+    }
     return [
-        row for row in exam_set_repo.list_exam_sets()
-        if row.get("workflow_status") != "paper"
+        row for row in rows
+        if not (
+            row.get("workflow_status") == "paper"
+            and row.get("exam_set_id") in exam_set_ids_with_rounds
+        )
     ]
 
 

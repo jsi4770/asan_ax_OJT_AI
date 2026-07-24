@@ -69,7 +69,7 @@ class MigrationSafetyTests(unittest.TestCase):
         ensure_tab.assert_not_called()
         repo._values.assert_not_called()
 
-    def test_workflow_status_backfill_marks_unused_paper_with_used_sibling(self):
+    def test_workflow_status_backfill_marks_unused_paper_and_used_sibling(self):
         rows = [
             _exam_set_row("set-1", "시험지", "exam-paper"),
             _exam_set_row("set-1", "시험지 1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
@@ -77,7 +77,10 @@ class MigrationSafetyTests(unittest.TestCase):
         col = _COLUMNS["workflow_status"]
         self.assertEqual(
             build_workflow_status_updates(rows),
-            [{"range": f"exam_sets!{col}2", "values": [["paper"]], "_preview": "시험지"}],
+            [
+                {"range": f"exam_sets!{col}2", "values": [["paper"]], "_preview": "paper ← 시험지"},
+                {"range": f"exam_sets!{col}3", "values": [["exam_round"]], "_preview": "exam_round ← 시험지 1회차"},
+            ],
         )
 
     def test_workflow_status_backfill_skips_solo_exam_set(self):
@@ -91,12 +94,28 @@ class MigrationSafetyTests(unittest.TestCase):
         ]
         self.assertEqual(build_workflow_status_updates(rows), [])
 
-    def test_workflow_status_backfill_skips_already_tagged_rows(self):
+    def test_workflow_status_backfill_skips_fully_tagged_group(self):
+        rows = [
+            _exam_set_row("set-1", "시험지", "exam-paper", workflow_status="paper"),
+            _exam_set_row(
+                "set-1", "시험지 1회차", "exam-round",
+                exam_datetime="2026-08-01T09:00", workflow_status="exam_round",
+            ),
+        ]
+        self.assertEqual(build_workflow_status_updates(rows), [])
+
+    def test_workflow_status_backfill_only_tags_untagged_member(self):
+        # 원본은 이미 이전 실행에서 paper로 표시됐고, 회차만 아직 미표시인 경우
+        # 회차 쪽만 새로 exam_round로 채운다(원본을 다시 건드리지 않음).
         rows = [
             _exam_set_row("set-1", "시험지", "exam-paper", workflow_status="paper"),
             _exam_set_row("set-1", "시험지 1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
         ]
-        self.assertEqual(build_workflow_status_updates(rows), [])
+        col = _COLUMNS["workflow_status"]
+        self.assertEqual(
+            build_workflow_status_updates(rows),
+            [{"range": f"exam_sets!{col}3", "values": [["exam_round"]], "_preview": "exam_round ← 시험지 1회차"}],
+        )
 
     def test_workflow_status_backfill_skips_used_rows_even_if_sibling_used(self):
         rows = [
@@ -141,6 +160,7 @@ class MigrationSafetyTests(unittest.TestCase):
             spreadsheetId="sheet-copy",
             body={"valueInputOption": "RAW", "data": [
                 {"range": f"exam_sets!{col}2", "values": [["paper"]]},
+                {"range": f"exam_sets!{col}3", "values": [["exam_round"]]},
             ]},
         )
 
