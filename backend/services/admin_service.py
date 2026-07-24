@@ -3,12 +3,29 @@ import os
 import time
 import uuid
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from services.difficulty import update_difficulty_from_feedback
 
 TEAM_KEY_MAP = {"T1": "team1", "T2": "team2", "T3": "team3"}
+
+_KST = timezone(timedelta(hours=9))
+
+
+def _submitted_date_kst(submitted_at: str) -> str:
+    """submitted_at은 UTC(datetime.now(timezone.utc).isoformat())로 저장되므로, 자정~오전 9시(KST)
+    사이에 제출된 응시는 그대로 [:10]로 자르면 실제보다 하루 전 날짜로 보인다(예: KST 새벽 1시 제출이
+    UTC로는 전날 16시라 '어제' 날짜로 표시됨). KST로 변환한 뒤 날짜만 취해야 한다."""
+    if not submitted_at:
+        return ""
+    try:
+        dt = datetime.fromisoformat(submitted_at)
+    except ValueError:
+        return submitted_at[:10]
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_KST).date().isoformat()
 
 # pool_key(문제 저장 위치: common/team1/team2/.../safety/general) -> 문제의 category 필드에 쓰이는
 # 한글 분류 라벨. 문제은행 시드 데이터·gates.py의 VALID_CATEGORIES·프론트 카테고리 필터가 모두 이 한글
@@ -225,7 +242,7 @@ def fetch_logs(team=None, date_from=None, date_to=None) -> dict:
         log = {
             "name": r.get("name", r.get("team_code", "-")),
             "team": r.get("team_code", "-"),
-            "date": r.get("submitted_at", "")[:10],
+            "date": _submitted_date_kst(r.get("submitted_at", "")),
             "score": r.get("score", 0),
             "pass": r.get("pass", False),
             "difficulty_dist": _calc_diff_dist(r.get("results", [])),
@@ -266,7 +283,7 @@ def fetch_results_analysis() -> dict:
                 "name": r.get("name") or "-",
                 "score": r.get("score", 0),
                 "pass": r.get("pass", False),
-                "date": r.get("submitted_at", "")[:10],
+                "date": _submitted_date_kst(r.get("submitted_at", "")),
                 "results": r.get("results", []),
                 "submitted": True,
             }

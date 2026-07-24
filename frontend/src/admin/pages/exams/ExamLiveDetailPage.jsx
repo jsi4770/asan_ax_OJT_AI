@@ -9,6 +9,23 @@ function BackToListLink() {
   return <Link to="/admin/exams/live" style={BACK_LINK_STYLE}>← 응시 현황 목록으로</Link>
 }
 
+// submitted_at은 서버에서 UTC로 저장되므로, 그대로 문자열을 잘라 보여주면 자정~오전 9시(KST)
+// 사이 제출 건이 하루 전 날짜로 보인다(예: KST 새벽 1시 제출이 UTC로는 전날 16시). Asia/Seoul로
+// 변환한 뒤 표시해야 한다.
+function formatSubmittedAtKST(submittedAt) {
+  if (!submittedAt) return '-'
+  const parsed = new Date(submittedAt)
+  if (Number.isNaN(parsed.getTime())) return '-'
+  const parts = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour12: false,
+  }).formatToParts(parsed)
+  const get = type => parts.find(p => p.type === type)?.value
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`
+}
+
 function latestResultsByEmployee(results) {
   const latest = new Map()
   for (const result of results) {
@@ -96,7 +113,7 @@ export default function ExamLiveDetailPage({ examId, CardComponent, BadgeCompone
                 <td style={{ padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><BadgeComponent type={assignee ? 'success' : 'gray'}>{assignee ? '배정' : '미배정'}</BadgeComponent></td>
                 <td style={{ padding:'11px 18px', borderBottom:'1px solid var(--border)' }}><BadgeComponent type={errored ? 'danger' : result ? 'success' : 'gray'}>{errored ? '오류' : result ? '제출 완료' : '미제출'}</BadgeComponent></td>
                 <td style={{ padding:'11px 18px', borderBottom:'1px solid var(--border)', fontWeight:700 }}>{result && result.score != null && String(result.score).trim() !== '' ? `${result.score}점` : '정보 없음'}</td>
-                <td style={{ padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)' }}>{result?.submitted_at ? result.submitted_at.slice(0, 19).replace('T', ' ') : '-'}</td>
+                <td style={{ padding:'11px 18px', borderBottom:'1px solid var(--border)', color:'var(--text-muted)' }}>{formatSubmittedAtKST(result?.submitted_at)}</td>
               </tr>
             )
           })}
