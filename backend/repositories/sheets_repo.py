@@ -371,6 +371,7 @@ class SheetsExamSetRepository(ExamSetRepository):
             "idempotency_key": _field("idempotency_key"),
             "duration_min": duration_min,
             "exam_category": _field("exam_category") or "exam_study",
+            "workflow_status": _field("workflow_status"),
         }
 
     @staticmethod

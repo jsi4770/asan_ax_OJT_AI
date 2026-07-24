@@ -1,9 +1,27 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from scripts import migrate_exam_sets_pk, migrate_questions_to_sheets
+from scripts import backfill_exam_workflow_status, migrate_exam_sets_pk, migrate_questions_to_sheets
+from scripts.backfill_exam_workflow_status import build_workflow_status_updates
 from scripts.migrate_exam_sets_pk import build_exam_id_updates
 from scripts.migrate_questions_to_sheets import build_question_rows
+from repositories.sheets_repo import SheetsExamSetRepository, _COLUMNS
+
+
+def _exam_set_row(exam_set_id, name, exam_id, exam_datetime="", assigned_users="[]", workflow_status=""):
+    row = [""] * 22
+    row[0] = exam_set_id
+    row[1] = name
+    row[2] = "T1"
+    row[3] = "[]"
+    row[4] = assigned_users
+    row[6] = exam_datetime
+    row[7] = "70"
+    row[8] = "active"
+    row[9] = "admin"
+    row[10] = exam_id
+    row[21] = workflow_status
+    return row
 
 
 class MigrationSafetyTests(unittest.TestCase):
@@ -50,6 +68,81 @@ class MigrationSafetyTests(unittest.TestCase):
 
         ensure_tab.assert_not_called()
         repo._values.assert_not_called()
+
+    def test_workflow_status_backfill_marks_unused_paper_with_used_sibling(self):
+        rows = [
+            _exam_set_row("set-1", "시험지", "exam-paper"),
+            _exam_set_row("set-1", "시험지 1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
+        ]
+        col = _COLUMNS["workflow_status"]
+        self.assertEqual(
+            build_workflow_status_updates(rows),
+            [{"range": f"exam_sets!{col}2", "values": [["paper"]], "_preview": "시험지"}],
+        )
+
+    def test_workflow_status_backfill_skips_solo_exam_set(self):
+        rows = [_exam_set_row("set-1", "단독 시험", "exam-1")]
+        self.assertEqual(build_workflow_status_updates(rows), [])
+
+    def test_workflow_status_backfill_skips_when_no_sibling_is_used(self):
+        rows = [
+            _exam_set_row("set-1", "시험지", "exam-paper"),
+            _exam_set_row("set-1", "미정 회차", "exam-round"),
+        ]
+        self.assertEqual(build_workflow_status_updates(rows), [])
+
+    def test_workflow_status_backfill_skips_already_tagged_rows(self):
+        rows = [
+            _exam_set_row("set-1", "시험지", "exam-paper", workflow_status="paper"),
+            _exam_set_row("set-1", "시험지 1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
+        ]
+        self.assertEqual(build_workflow_status_updates(rows), [])
+
+    def test_workflow_status_backfill_skips_used_rows_even_if_sibling_used(self):
+        rows = [
+            _exam_set_row("set-1", "이미 배정된 시험", "exam-used", assigned_users='["e1"]'),
+            _exam_set_row("set-1", "1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
+        ]
+        self.assertEqual(build_workflow_status_updates(rows), [])
+
+    @patch.object(backfill_exam_workflow_status, "SheetsExamSetRepository")
+    def test_workflow_status_backfill_dry_run_does_not_write(self, repo_class):
+        # 클래스 전체를 Mock으로 바꾸면 build_workflow_status_updates가 참조하는
+        # SheetsExamSetRepository._row_to_dict도 Mock이 되어 실제 파싱 로직을 우회하므로,
+        # 실제 정적 메서드를 그대로 되살려 붙인다.
+        repo_class._row_to_dict = SheetsExamSetRepository._row_to_dict
+        repo = repo_class.return_value
+        repo._spreadsheet_id = "sheet-copy"
+        repo._read_all_rows.return_value = [
+            _exam_set_row("set-1", "시험지", "exam-paper"),
+            _exam_set_row("set-1", "1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
+        ]
+
+        backfill_exam_workflow_status.main([])
+
+        repo._values.assert_not_called()
+
+    @patch.object(backfill_exam_workflow_status, "SheetsExamSetRepository")
+    def test_workflow_status_backfill_apply_writes_batch_update(self, repo_class):
+        repo_class._row_to_dict = SheetsExamSetRepository._row_to_dict
+        repo = repo_class.return_value
+        repo._spreadsheet_id = "sheet-copy"
+        repo._read_all_rows.return_value = [
+            _exam_set_row("set-1", "시험지", "exam-paper"),
+            _exam_set_row("set-1", "1회차", "exam-round", exam_datetime="2026-08-01T09:00"),
+        ]
+        values_mock = MagicMock()
+        repo._values.return_value = values_mock
+
+        backfill_exam_workflow_status.main(["--apply"])
+
+        col = _COLUMNS["workflow_status"]
+        values_mock.batchUpdate.assert_called_once_with(
+            spreadsheetId="sheet-copy",
+            body={"valueInputOption": "RAW", "data": [
+                {"range": f"exam_sets!{col}2", "values": [["paper"]]},
+            ]},
+        )
 
     @patch.object(migrate_questions_to_sheets, "SheetsQuestionRepository")
     @patch.object(migrate_questions_to_sheets, "LocalQuestionRepository")
