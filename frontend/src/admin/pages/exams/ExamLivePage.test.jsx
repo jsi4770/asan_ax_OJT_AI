@@ -267,6 +267,11 @@ describe('routed exam live detail', () => {
     expect(screen.getByText('E3')).toBeInTheDocument()
     expect(screen.getByText('90점')).toBeInTheDocument()
     expect(screen.queryByText('50점')).not.toBeInTheDocument()
+    // submitted_at은 UTC('2026-07-15T02:30:00Z')로 저장되므로, KST(+9시간)로 변환한
+    // '2026-07-15 11:30:00'으로 표시돼야 한다 — 그대로 자르면 '2026-07-15 02:30:00'으로
+    // 잘못 보인다.
+    const scoredRow = screen.getByText('90점').closest('tr')
+    expect(within(scoredRow).getByText('2026-07-15 11:30:00')).toBeInTheDocument()
     expect(screen.getByText('결과만')).toBeInTheDocument()
     const resultOnlyRow = screen.getByText('E3').closest('tr')
     expect(within(resultOnlyRow).getByText('정보 없음')).toBeInTheDocument()

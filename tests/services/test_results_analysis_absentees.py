@@ -94,6 +94,22 @@ class ResultsAnalysisAbsenteeTests(unittest.TestCase):
         # 기준 평균(80.0)이 그대로 유지돼야 한다.
         self.assertEqual(data["exams"][0]["avg_score"], 80.0)
 
+    def test_taker_date_uses_kst_not_utc_calendar_day(self):
+        # UTC 16:20(=KST 다음날 새벽 1:20)에 제출된 결과는 실제 응시한 KST 날짜(다음날)로
+        # 보여야 한다. submitted_at은 UTC로 저장되므로 그대로 잘라 쓰면 하루 전으로 보인다.
+        result_rows = [{
+            **self.result_rows[0],
+            "submitted_at": "2026-07-24T16:20:23.094109+00:00",
+        }]
+        with patch("repositories.result_repo", FakeResults(result_rows)), \
+             patch("repositories.team_repo", FakeTeams([{"team_code": "T1", "team_name": "1팀"}])), \
+             patch("repositories.exam_set_repo", FakeExamSets(self.exam_meta)), \
+             patch("repositories.user_repo", FakeUsers([{"employee_id": "2024005", "name": "응시자5"}])):
+            data = admin_service.fetch_results_analysis()
+
+        taker = next(t for t in data["exams"][0]["takers"] if t["employee_id"] == "2024001")
+        self.assertEqual(taker["date"], "2026-07-25")
+
     def test_fully_submitted_exam_has_no_absentee_rows(self):
         exam_meta = [{**self.exam_meta[0], "assigned_users": ["2024001"]}]
         with patch("repositories.result_repo", FakeResults(self.result_rows)), \
